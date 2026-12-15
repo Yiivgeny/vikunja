@@ -1,0 +1,72 @@
+name: Build fork image
+
+on:
+  push:
+    branches: [upstream]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    if: github.repository == 'Yiivgeny/vikunja' && github.ref == 'refs/heads/upstream'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Linux image
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg "RELEASE_VERSION=v2.8.0-fork-${SHA:0:12}" \
+            --label org.opencontainers.image.source=https://github.com/Yiivgeny/vikunja \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -t "ghcr.io/yiivgeny/vikunja:$SHA" .
+      - name: Smoke-test fresh PostgreSQL 17 and web UI
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f fork-smoke-api fork-smoke-pg >/dev/null 2>&1 || true; docker network rm fork-smoke >/dev/null 2>&1 || true' EXIT
+          docker network create fork-smoke
+          password=$(openssl rand -hex 24)
+          docker run -d --rm --name fork-smoke-pg --network fork-smoke \
+            -e POSTGRES_USER=vikunja -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=vikunja \
+            postgres:17-alpine
+          for i in {1..45}; do
+            if docker exec fork-smoke-pg pg_isready -h 127.0.0.1 -U vikunja -d vikunja; then break; fi
+            sleep 2
+          done
+          docker exec fork-smoke-pg pg_isready -h 127.0.0.1 -U vikunja -d vikunja
+          docker run -d --rm --name fork-smoke-api --network fork-smoke -p 127.0.0.1:13456:3456 \
+            -e VIKUNJA_DATABASE_TYPE=postgres -e VIKUNJA_DATABASE_HOST=fork-smoke-pg \
+            -e VIKUNJA_DATABASE_USER=vikunja -e VIKUNJA_DATABASE_PASSWORD="$password" \
+            -e VIKUNJA_DATABASE_DATABASE=vikunja -e VIKUNJA_SERVICE_PUBLICURL=http://127.0.0.1:13456/ \
+            "ghcr.io/yiivgeny/vikunja:$SHA"
+          for i in {1..45}; do
+            if curl -fsS http://127.0.0.1:13456/api/v2/info > /tmp/vikunja-info.json; then break; fi
+            sleep 2
+          done
+          jq -e --arg v "v2.8.0-fork-${SHA:0:12}" '.version == $v' /tmp/vikunja-info.json
+          curl -fsS http://127.0.0.1:13456/ -o /tmp/vikunja-index.html
+          grep -q '<title>Vikunja</title>' /tmp/vikunja-index.html
+      - name: Publish commit-tagged image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/yiivgeny/vikunja:$SHA"
