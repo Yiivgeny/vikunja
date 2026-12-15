@@ -50,13 +50,18 @@ jobs:
             sleep 2
           done
           docker exec fork-smoke-pg pg_isready -h 127.0.0.1 -U vikunja -d vikunja
-          docker run -d --rm --name fork-smoke-api --network fork-smoke -p 127.0.0.1:13456:3456 \
+          docker run -d --name fork-smoke-api --network fork-smoke -p 127.0.0.1:13456:3456 \
+            --tmpfs /app/vikunja/files:uid=1000,gid=0,mode=0700 \
             -e VIKUNJA_DATABASE_TYPE=postgres -e VIKUNJA_DATABASE_HOST=fork-smoke-pg \
             -e VIKUNJA_DATABASE_USER=vikunja -e VIKUNJA_DATABASE_PASSWORD="$password" \
             -e VIKUNJA_DATABASE_DATABASE=vikunja -e VIKUNJA_SERVICE_PUBLICURL=http://127.0.0.1:13456/ \
             "ghcr.io/yiivgeny/vikunja:$SHA"
           for i in {1..45}; do
             if curl -fsS http://127.0.0.1:13456/api/v2/info > /tmp/vikunja-info.json; then break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' fork-smoke-api)" != true ]; then
+              docker logs --tail 20 fork-smoke-api 2>&1 | sed "s/$password/[redacted]/g"
+              exit 1
+            fi
             sleep 2
           done
           jq -e --arg v "v2.8.0-fork-${SHA:0:12}" '.version == $v' /tmp/vikunja-info.json
