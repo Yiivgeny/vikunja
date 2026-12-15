@@ -63,6 +63,8 @@ export const FILTER_OPERATORS = [
 	'<',
 	'<=',
 	'like',
+	'is not',
+	'is',
 	'not in',
 	'in',
 	'?=',
@@ -79,7 +81,7 @@ export const FILTER_OPERATORS_REGEX = '('+FILTER_OPERATORS.map(op => {
 	// Only add word boundaries for operators that are words (like 'in', 'like', 'not in')
 	const needsWordBoundary = /^[a-zA-Z]/.test(op) || /[a-zA-Z]$/.test(op)
 	const escaped = op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-	return needsWordBoundary ? '\\b' + escaped + '\\b' : escaped
+	return needsWordBoundary ? '\\b' + escaped.replaceAll(' ', '\\s+') + '\\b' : escaped
 }).join('|')+')'
 
 // Filterable on the API but not offered for autocompletion.

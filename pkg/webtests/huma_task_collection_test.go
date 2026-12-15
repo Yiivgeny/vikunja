@@ -18,8 +18,11 @@ package webtests
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -197,6 +200,67 @@ func TestHumaTaskCollection(t *testing.T) {
 		assert.NotContains(t, body, `task #1`)
 		assert.NotContains(t, body, `task #10`)
 	})
+}
+
+// Verify actual SQL filtering and that a saved view's null predicate does not
+// broaden its parent saved filter or require the global include-nulls option.
+func TestHumaTaskDateNullFilter(t *testing.T) {
+	h := webHandlerTestV2{user: &testuser1, t: t}
+	require.NoError(t, h.ensureEnv())
+	token := humaTokenFor(t, &testuser1)
+
+	readIDs := func(path string) []int64 {
+		rec := humaRequest(t, h.e, http.MethodGet, path, "", token, "")
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		var body struct {
+			Items []struct {
+				ID int64 `json:"id"`
+			} `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		ids := make([]int64, 0, len(body.Items))
+		for _, task := range body.Items {
+			ids = append(ids, task.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+
+	// Task 1 has no due date; tasks 5 and 6 have dates, one on each
+	// side of midnight UTC. Tasks outside these IDs must not leak in.
+	projectQuery := "/api/v2/projects/1/tasks?filter=" +
+		url.QueryEscape("id in 1, 5, 6 && due_date is not null") + "&filter_include_nulls=true"
+	assert.Equal(t, []int64{5, 6}, readIDs(projectQuery))
+
+	createdFilter := humaRequest(t, h.e, http.MethodPost, "/api/v2/filters",
+		`{"title":"Week-like filter","filters":{"filter":"id in 1, 5, 6","filter_include_nulls":false}}`, token, "")
+	require.Equal(t, http.StatusCreated, createdFilter.Code, "body: %s", createdFilter.Body.String())
+	var filter struct {
+		ID int64 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(createdFilter.Body.Bytes(), &filter))
+	require.Positive(t, filter.ID)
+
+	viewPath := fmt.Sprintf("/api/v2/projects/%d/views", -filter.ID-1)
+	createdView := humaRequest(t, h.e, http.MethodPost, viewPath,
+		`{"title":"Backlog","view_kind":"list","filter":{"filter":"due_date is null || due_date < 2018-12-01T00:00:00Z","filter_include_nulls":false}}`, token, "")
+	require.Equal(t, http.StatusCreated, createdView.Code, "body: %s", createdView.Body.String())
+	var view struct {
+		ID int64 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(createdView.Body.Bytes(), &view))
+	require.Positive(t, view.ID)
+
+	listPath := fmt.Sprintf("%s/%d/tasks", viewPath, view.ID)
+	assert.Equal(t, []int64{1, 6}, readIDs(listPath))
+
+	// A date cleared by the task API must be matched the same way as a date
+	// that has never been set.
+	cleared := humaRequest(t, h.e, http.MethodPatch, "/api/v2/tasks/5",
+		`{"due_date":"0001-01-01T00:00:00Z"}`, token, "")
+	require.Equal(t, http.StatusOK, cleared.Code, "body: %s", cleared.Body.String())
+	assert.Equal(t, []int64{1, 5, 6}, readIDs(listPath))
+	assert.Equal(t, []int64{6}, readIDs(projectQuery))
 }
 
 // TestHumaTaskCollection_Expand proves expand binds every repeated value

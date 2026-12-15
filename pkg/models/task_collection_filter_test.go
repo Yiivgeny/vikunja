@@ -28,6 +28,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTaskDateNullFilter(t *testing.T) {
+	t.Run("composes with existing date comparisons", func(t *testing.T) {
+		filters, err := getTaskFiltersFromFilterString(
+			"done = false && (due_date IS\tNULL || due_date < 2026-12-14) && start_date is NOT null", "UTC")
+		require.NoError(t, err)
+		require.Len(t, filters, 3)
+		nested, ok := filters[1].value.([]*taskFilter)
+		require.True(t, ok)
+		require.Len(t, nested, 2)
+		assert.Equal(t, taskFilterComparatorIsNull, nested[0].comparator)
+		assert.Equal(t, taskPropertyDueDate, nested[0].field)
+		assert.Equal(t, taskFilterComparatorLess, nested[1].comparator)
+		assert.Equal(t, filterConcatOr, nested[1].join)
+		assert.Equal(t, taskFilterComparatorIsNotNull, filters[2].comparator)
+		assert.Equal(t, taskPropertyStartDate, filters[2].field)
+	})
+
+	t.Run("date-null phrase inside value remains text", func(t *testing.T) {
+		for _, query := range []string{"title = 'due_date is null'", "title = due_date is null"} {
+			filters, err := getTaskFiltersFromFilterString(query, "UTC")
+			require.NoError(t, err)
+			require.Len(t, filters, 1)
+			assert.Equal(t, "due_date is null", filters[0].value)
+		}
+	})
+
+	t.Run("rejects unsupported fields and trailing operands", func(t *testing.T) {
+		for _, query := range []string{"title is null", "labels is not null", "due_date is null extra", "due_date is maybe"} {
+			_, err := getTaskFiltersFromFilterString(query, "UTC")
+			require.Error(t, err, "%s", query)
+		}
+	})
+}
+
 func TestParseFilter(t *testing.T) {
 	t.Run("boolean filter true", func(t *testing.T) {
 		result, err := getTaskFiltersFromFilterString("done = true", "UTC")

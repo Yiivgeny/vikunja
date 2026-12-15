@@ -62,6 +62,7 @@ export function decorateDocument(doc: Node, labels: Label[]) {
 		while ((dateMatch = pattern.exec(text)) !== null) {
 			// Group 4 is a quoted value, group 5 an unquoted one (now/w+1w).
 			const rawValue = dateMatch[4] || dateMatch[5]
+			const nullCheck = /^is(?:\s+not)?$/i.test(dateMatch[2] ?? '')
 			if (rawValue) {
 				const valueText = rawValue.trim()
 				const valueStart = dateMatch.index + dateMatch[0].lastIndexOf(rawValue)
@@ -73,9 +74,9 @@ export function decorateDocument(doc: Node, labels: Label[]) {
 				if (from !== null && to !== null) {
 					decorations.push(
 						Decoration.inline(from, to, {
-							class: 'date-value',
-							'data-date-value': valueText,
-							'data-position': valueStart.toString(),
+							...(nullCheck
+								? {class: 'value'}
+								: {class: 'date-value', 'data-date-value': valueText, 'data-position': valueStart.toString()}),
 						}),
 					)
 					valueRanges.push({start: valueStart, end: valueEnd})

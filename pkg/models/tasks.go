@@ -299,6 +299,11 @@ func getFilterCond(f *taskFilter, includeNulls bool) (cond builder.Cond, err err
 	field := f.field
 
 	switch f.comparator {
+	// Explicit null predicates override the global include-nulls option.
+	case taskFilterComparatorIsNull:
+		return builder.IsNull{field}, nil
+	case taskFilterComparatorIsNotNull:
+		return builder.NotNull{field}, nil
 	case taskFilterComparatorEquals:
 		cond = &builder.Eq{field: f.value}
 	case taskFilterComparatorNotEquals:
