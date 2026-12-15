@@ -19,6 +19,16 @@ describe('Filter Transformation', () => {
 		'labels': 'labels',
 	}
 
+	it('recognizes and round-trips explicit null predicates as filters', () => {
+		const ui = '(dueDate is null || dueDate < now/w) && startDate is not null'
+		const api = '(due_date is null || due_date < now/w) && start_date is not null'
+
+		expect(hasFilterQuery('dueDate is null')).toBe(true)
+		expect(hasFilterQuery('start_date IS   NOT NULL')).toBe(true)
+		expect(transformFilterStringForApi(ui, nullTitleToIdResolver, nullTitleToIdResolver)).toBe(api)
+		expect(transformFilterStringFromApi(api, nullIdToTitleResolver, nullIdToTitleResolver)).toBe(ui)
+	})
+
 	describe('For API', () => {
 		for (const [c, snakeCase] of Object.entries(fieldCases)) {
 			it('should transform all filter params for ' + c + ' to snake_case', () => {

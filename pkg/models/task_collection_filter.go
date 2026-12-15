@@ -46,6 +46,8 @@ const (
 	taskFilterComparatorLike         taskFilterComparator = "like"
 	taskFilterComparatorIn           taskFilterComparator = "in"
 	taskFilterComparatorNotIn        taskFilterComparator = "not in"
+	taskFilterComparatorIsNull       taskFilterComparator = "is null"
+	taskFilterComparatorIsNotNull    taskFilterComparator = "is not null"
 )
 
 // Guess what you get back if you ask Safari for a rfc 3339 formatted date?
@@ -129,6 +131,28 @@ func parseFilterFromExpression(f fexpr.ExprGroup, loc *time.Location, budget *bu
 	case fexpr.Expr:
 		filter.field = v.Left.Literal
 		value = v.Right.Literal
+		if field, ok := strings.CutPrefix(filter.field, dateNullFilterPrefix); ok {
+			// fexpr requires a binary expression; the lexer encodes the unary
+			// condition with a private field prefix and a boolean operand.
+			filter.field = field
+			switch field {
+			case taskPropertyDueDate, taskPropertyStartDate, taskPropertyEndDate, taskPropertyDoneAt:
+			default:
+				return nil, ErrInvalidTaskField{TaskField: field}
+			}
+			if v.Op != fexpr.SignEq {
+				return nil, ErrInvalidTaskFilterValue{Field: field, Value: value}
+			}
+			switch value {
+			case "true":
+				filter.comparator = taskFilterComparatorIsNull
+			case "false":
+				filter.comparator = taskFilterComparatorIsNotNull
+			default:
+				return nil, ErrInvalidTaskFilterValue{Field: field, Value: value}
+			}
+			return filter, nil
+		}
 		filter.comparator, err = getFilterComparatorFromOp(v.Op)
 		if err != nil {
 			return
@@ -204,6 +228,10 @@ func quotedRunEnd(filter string, start int) int {
 	return -1
 }
 
+const dateNullFilterPrefix = "__date_null__"
+
+var dateNullClause = regexp.MustCompile(`(?i)^\s*([a-z]\w*)\s+is\s+(?:(not)\s+)?null\s*($|&&|\|\||\))`)
+
 // replaceFilterOperators rewrites the human filter operators to fexpr sigils,
 // skipping quoted values so `title like 'stuff in progress'` keeps its text.
 // An unclosed quote is treated as an ordinary character, because bare values
@@ -212,13 +240,33 @@ func replaceFilterOperators(filter string) string {
 	var out strings.Builder
 	out.Grow(len(filter))
 
+	clauseStart := true
 	for i := 0; i < len(filter); {
+		if clauseStart {
+			clauseStart = false
+			if match := dateNullClause.FindStringSubmatch(filter[i:]); match != nil {
+				fmt.Fprintf(&out, "%s%s = %t ", dateNullFilterPrefix, strcase.ToSnake(match[1]), match[2] == "")
+				i += len(match[0]) - len(match[3])
+				continue
+			}
+		}
+
 		if c := filter[i]; c == '\'' || c == '"' {
 			if end := quotedRunEnd(filter, i); end > 0 {
 				out.WriteString(filter[i:end])
 				i = end
 				continue
 			}
+		}
+
+		if strings.HasPrefix(filter[i:], "&&") || strings.HasPrefix(filter[i:], "||") {
+			out.WriteString(filter[i : i+2])
+			i += 2
+			clauseStart = true
+			continue
+		}
+		if filter[i] == '(' {
+			clauseStart = true
 		}
 
 		matched := false

@@ -83,7 +83,11 @@ Anchoring math on a fixed date (`2026-01-31||+1M`) is not supported in filters; 
 
 ## Nulls
 
-Tasks without a value for a filtered field (e.g. no due date) are excluded. Pass `filter_include_nulls: true` to include them.
+For `due_date`, `start_date`, `end_date` and `done_at`, use `is null` for an unset date or `is not null` for a set date. These explicit conditions are independent of `filter_include_nulls`.
+
+For example, `done = false && (due_date is null || due_date < now/w || due_date >= now/w+1w)` matches open tasks with no due date or a due date outside the current week.
+
+For other comparisons, pass `filter_include_nulls: true` to also include tasks without a value for the compared field.
 
 ## Examples
 
