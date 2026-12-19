@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build --platform linux/amd64 --load \
-            --build-arg "RELEASE_VERSION=v2.8.0-fork-${SHA:0:12}" \
+            --build-arg "RELEASE_VERSION=v2.9.1-fork-${SHA:0:12}" \
             --label org.opencontainers.image.source=https://github.com/Yiivgeny/vikunja \
             --label "org.opencontainers.image.revision=$SHA" \
             -t "ghcr.io/yiivgeny/vikunja:$SHA" .
@@ -64,7 +64,7 @@ jobs:
             fi
             sleep 2
           done
-          jq -e --arg v "v2.8.0-fork-${SHA:0:12}" '.version == $v' /tmp/vikunja-info.json
+          jq -e --arg v "v2.9.1-fork-${SHA:0:12}" '.version == $v' /tmp/vikunja-info.json
           curl -fsS http://127.0.0.1:13456/ -o /tmp/vikunja-index.html
           grep -q '<title>Vikunja</title>' /tmp/vikunja-index.html
       - name: Publish commit-tagged image
